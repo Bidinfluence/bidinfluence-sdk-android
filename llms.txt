@@ -1,0 +1,50 @@
+# Bidinfluence Android SDK — AI onboarding (PoC modules only)
+
+Do not edit `:sdk` public APIs for this PoC. New work lives in sibling modules.
+
+## Modules
+- `bidinfluence-prebid-bridge` — Prebid Mobile SDK 3.4.1 event handlers. Extracts `hb_pb`, `hb_cache_id`, `hb_bidder=bidinfluence`. Null bid or timeout falls back to a direct Bidinfluence POST.
+- `bidinfluence-omsdk` — optional IAB OM plugin. `OmidSessions.create(context)` returns `NoOpOmidSessionManager` when `com.iab.omid.library.bidinfluence.Omid` is absent. Never crash if the publisher skips this dependency.
+- `bidinfluence-diagnostics` — `PrivacySignalsProvider` (IAB TCF / GPP / US Privacy) and `SdkDoctorV2`.
+- `bidinfluence-resilience` — bad-ad redirect guard, one-slot WebView pool, QPS circuit breaker, Topics no-op, MRAID state machine.
+
+## Minimal publisher integration
+```kotlin
+val omid = OmidSessions.create(this) // no-op unless the certified OM AAR is present
+val handler = BidinfluencePrebidBannerEventHandler(
+    activity = this,
+    placementId = "23090",
+    adSize = AdSize(320, 50),
+    auctionUrl = "http://10.0.2.2:8765/openrtb2/auction",
+)
+handler.eventLog = { Log.d("BidinfluenceV3", it) }
+handler.setBannerEventListener(object : BannerEventListener {
+    override fun onAdServerWin(view: View) {
+        bannerSlot.addView(view)
+        val webView = view as? WebView ?: return
+        scope.launch {
+            omid.startHtmlDisplaySession(webView, "https://ssp-bcc-ads.com/")
+            omid.impressionOccurred()
+        }
+    }
+    override fun onPrebidSdkWin() {}
+    override fun onAdFailed(exception: AdException) {}
+    override fun onAdClicked() {}
+    override fun onAdClosed() {}
+})
+handler.requestAdWithBid(bid) // null bid => direct Bidinfluence fallback
+```
+
+## Rules
+- R8 Full Mode: keep `BidinfluencePrebidBannerEventHandler` / `BidinfluencePrebidInterstitialEventHandler` constructors and `com.iab.omid.library.bidinfluence.**`. See each module's `consumer-rules.pro`.
+- Prebid Mobile SDK 3.4.1 already depends on Media3 and `prebid-mobile-sdk-open-measurement`. Do not add a second OMID namespace next to `com.iab.omid.library.prebid`. `fullVideo` pins Media3 1.4.1; align versions before release.
+- UI, WebView, and OMID calls stay on `Dispatchers.Main`. Network stays on `Dispatchers.IO`.
+- `targetSdk` 35/36 is edge-to-edge. Offset close/skip/mute with `WindowInsetsCompat` systemBars + displayCutout.
+- `IABTCF_gdprApplies` may be an Int or a String. Read it from `SharedPreferences.all`, never with `getInt`/`getString` alone.
+
+## Local mock
+```
+python3 mock_bidinfluence_ssp.py
+```
+Emulator URL: `http://10.0.2.2:8765/openrtb2/auction` (`POST`, OpenRTB 2.6, `ext.prebid.targeting` + `ext.prebid.cache.bids.cacheId`).
+Demo app: `:sample-v3-poc:assembleDebug`.

@@ -1,0 +1,274 @@
+name: Fast Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: { }
+
+# GITHUB_TOKEN can create Releases when RELEASE_TOKEN secret is unset.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build + Release
+    runs-on: ubuntu-latest
+    env:
+      JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve BidinfluenceVersion for Gradle
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [ -f version.properties ]; then
+            VER=$(grep -E '^bidinfluence.version=' version.properties | cut -d= -f2- | tr -d '\r')
+          else
+            VER=$(grep -E '^bidinfluence.version=' gradle.properties.example | cut -d= -f2- | tr -d '\r' || true)
+          fi
+          if [ -z "$VER" ]; then
+            echo "Could not resolve bidinfluence.version from tag, version.properties, or gradle.properties.example"
+            exit 1
+          fi
+          echo "BidinfluenceVersion=$VER" >> "$GITHUB_ENV"
+          echo "Resolved BidinfluenceVersion=$VER"
+
+      - name: Prepare local Gradle properties (no secrets)
+        run: cp gradle.properties.example gradle.properties
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Grant execute for Gradle wrapper (if present)
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            echo "Made gradlew executable"
+          else
+            echo "No gradlew in repository root; skipping chmod"
+          fi
+
+      - name: Ensure Gradle is available (if no gradlew)
+        run: |
+          if [ ! -f "./gradlew" ]; then
+            echo "No gradlew detected — installing Gradle on runner"
+            sudo apt-get update -y
+            sudo apt-get install -y wget unzip curl
+            GRADLE_VER=8.11.1
+            GRADLE_ZIP=gradle-${GRADLE_VER}-bin.zip
+            wget https://services.gradle.org/distributions/${GRADLE_ZIP} -P /tmp
+            sudo unzip -o /tmp/${GRADLE_ZIP} -d /opt/gradle
+            echo "GRADLE_HOME=/opt/gradle/gradle-${GRADLE_VER}" >> $GITHUB_ENV
+            echo "PATH=/opt/gradle/gradle-${GRADLE_VER}/bin:$PATH" >> $GITHUB_ENV
+            echo "Installed Gradle ${GRADLE_VER} to /opt/gradle"
+          else
+            echo "gradlew present; skipping Gradle install"
+          fi
+
+      - name: Install Android SDK command-line tools and packages (if needed)
+        run: |
+          if [ -n "$ANDROID_HOME" ] || [ -n "$ANDROID_SDK_ROOT" ]; then
+            echo "ANDROID_HOME or ANDROID_SDK_ROOT already set; skipping SDK install"
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            exit 0
+          fi
+
+          LOCAL_PROP_FILE="local.properties"
+          LOCAL_SDK_DIR=""
+          if [ -f "$LOCAL_PROP_FILE" ]; then
+            echo "Found local.properties; checking sdk.dir"
+            LOCAL_SDK_DIR=$(grep -E '^sdk.dir=' "$LOCAL_PROP_FILE" | cut -d'=' -f2- | tr -d '\r' || true)
+            if [ -n "$LOCAL_SDK_DIR" ]; then
+              echo "local.properties sdk.dir = $LOCAL_SDK_DIR"
+              if echo "$LOCAL_SDK_DIR" | grep -E '^[A-Za-z]:\\' >/dev/null 2>&1; then
+                WIN_PATH="$LOCAL_SDK_DIR"
+                DRIVE=$(echo "$WIN_PATH" | cut -c1 | tr '[:upper:]' '[:lower:]')
+                REST=$(echo "$WIN_PATH" | cut -c3- | sed 's|\\|/|g')
+                CHECK_PATH="/mnt/${DRIVE}/${REST}"
+              else
+                CHECK_PATH="$LOCAL_SDK_DIR"
+              fi
+
+              if [ -d "$CHECK_PATH" ]; then
+                echo "local.properties sdk.dir points to existing directory ($CHECK_PATH). Will use that and skip SDK install."
+                echo "ANDROID_SDK_ROOT=$CHECK_PATH" >> $GITHUB_ENV
+                echo "ANDROID_HOME=$CHECK_PATH" >> $GITHUB_ENV
+                echo "PATH=$CHECK_PATH/platform-tools:$PATH" >> $GITHUB_ENV
+                exit 0
+              else
+                echo "local.properties sdk.dir does not exist on runner ($CHECK_PATH); proceeding to install Android SDK and override local.properties"
+              fi
+            else
+              echo "local.properties has no sdk.dir; will install Android SDK and write local.properties"
+            fi
+          else
+            echo "No local.properties found; will install Android SDK"
+          fi
+
+          echo "Installing Android command-line tools and SDK packages"
+          sudo apt-get update -y
+          sudo apt-get install -y wget unzip lib32z1 lib32stdc++6
+
+          ANDROID_SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$ANDROID_SDK_ROOT"
+
+          TMP_ZIP="/tmp/commandline-tools.zip"
+          CMDLINE_URL="https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip"
+          wget -q "$CMDLINE_URL" -O "$TMP_ZIP"
+          unzip -q "$TMP_ZIP" -d /tmp/cmdline-tools
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          mv /tmp/cmdline-tools/cmdline-tools/* "$ANDROID_SDK_ROOT/cmdline-tools/latest/"
+
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "PATH=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH" >> $GITHUB_ENV
+
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || {
+            echo "Failed to install Android SDK packages (API 36)"
+            exit 1
+          }
+
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          echo "Wrote local.properties with sdk.dir=$ANDROID_SDK_ROOT"
+
+          echo "Android SDK installed to $ANDROID_SDK_ROOT"
+
+      - name: Print Android env (debug)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          echo "PATH=$PATH"
+          echo "Which sdkmanager: $(which sdkmanager || true)"
+
+      - name: Run SDK unit tests
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew :sdk:testLiteNoVideoDebugUnitTest :sdk:testFullVideoDebugUnitTest --no-daemon --stacktrace
+          else
+            gradle :sdk:testLiteNoVideoDebugUnitTest :sdk:testFullVideoDebugUnitTest --no-daemon --stacktrace
+          fi
+
+      - name: Build AAR, validate publication, write local Maven repo (no credentials)
+        env:
+          BidinfluenceVersion: ${{ env.BidinfluenceVersion }}
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew clean :sdk:publishAllPublicationsToDistRepository --no-daemon --stacktrace
+          else
+            gradle clean :sdk:publishAllPublicationsToDistRepository --no-daemon --stacktrace
+          fi
+
+      - name: Verify built artifacts
+        run: |
+          set -e
+          echo "Verifying built artifacts..."
+          if compgen -G "sdk/build/outputs/aar/*.aar" > /dev/null; then
+            echo "Found AAR in sdk/build/outputs/aar"
+          elif compgen -G "build/outputs/aar/*.aar" > /dev/null; then
+            echo "Found AAR in build/outputs/aar"
+          else
+            echo "Error: no AAR found in sdk/build/outputs/aar or build/outputs/aar"
+            ls -la
+            exit 1
+          fi
+
+          SRC=$(find sdk/build -type f -name '*sources*.jar' -print -quit 2>/dev/null || true)
+          if [ -z "$SRC" ]; then
+            echo "Error: no sources JAR under sdk/build (run :sdk:releaseSourcesJar)"
+            find sdk/build -type f -name '*.jar' 2>/dev/null | head -30 || true
+            exit 1
+          fi
+          echo "Found sources jar: $SRC"
+
+          DOC=$(find sdk/build -type f -name '*javadoc*.jar' -print -quit 2>/dev/null || true)
+          if [ -z "$DOC" ]; then
+            echo "Error: no javadoc JAR under sdk/build (run :sdk:javaDocReleaseJar)"
+            find sdk/build -type f -name '*.jar' 2>/dev/null | head -30 || true
+            exit 1
+          fi
+          echo "Found javadoc jar: $DOC"
+
+          MAVEN="${GITHUB_WORKSPACE}/build/maven-repo"
+          if [ ! -d "$MAVEN" ]; then
+            echo "Error: expected Maven layout at $MAVEN after publishAllPublicationsToDistRepository"
+            exit 1
+          fi
+          echo "Maven repo layout present under build/maven-repo"
+
+      - name: Zip Maven-style repository (internal mirrors / flat unzip)
+        env:
+          BidinfluenceVersion: ${{ env.BidinfluenceVersion }}
+        run: |
+          set -e
+          MAVEN="${GITHUB_WORKSPACE}/build/maven-repo"
+          OUT="bidinfluence-sdk-maven-${BidinfluenceVersion}.zip"
+          (cd "$MAVEN" && zip -rq "$GITHUB_WORKSPACE/$OUT" .)
+          echo "Created $OUT ($(du -h "$GITHUB_WORKSPACE/$OUT" | cut -f1))"
+          echo "MAVEN_ZIP_NAME=$OUT" >> $GITHUB_ENV
+
+      - name: Upload CI artifacts (always)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bidinfluence-sdk-${{ env.BidinfluenceVersion }}
+          path: |
+            sdk/build/outputs/aar/*.aar
+            build/maven-repo/**/*
+            bidinfluence-sdk-maven-*.zip
+          if-no-files-found: error
+
+      # Prefer optional RELEASE_TOKEN (e.g. fine-grained PAT); fall back to GITHUB_TOKEN.
+      # Body: docs/releases/<tag>.md when present, else a short fallback + compare link.
+      - name: Build release notes body
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          NOTES="docs/releases/${TAG}.md"
+          OUT="${RUNNER_TEMP}/release-body.md"
+          if [ -f "$NOTES" ]; then
+            cat "$NOTES" > "$OUT"
+          else
+            {
+              echo "# Bidinfluence Android SDK ${TAG#v}"
+              echo
+              echo "See README **What's new** and compare: https://github.com/${GITHUB_REPOSITORY}/compare/vPREVIOUS...${TAG}"
+              echo
+            } > "$OUT"
+          fi
+          {
+            echo
+            echo "---"
+            echo
+            echo "**Distribution (no Maven Central):**"
+            echo "- AAR: attached \`sdk-*-release.aar\`"
+            echo "- Maven layout: \`bidinfluence-sdk-maven-*.zip\`"
+            echo "- Module: \`implementation(project(\":sdk\"))\`"
+            echo "- JitPack: \`com.github.Bidinfluence:bidinfluence-sdk-android\` @ \`${TAG}\`"
+          } >> "$OUT"
+          echo "RELEASE_BODY_PATH=$OUT" >> "$GITHUB_ENV"
+          head -40 "$OUT"
+
+      - name: Create GitHub Release with assets
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: ${{ env.RELEASE_BODY_PATH }}
+          files: |
+            sdk/build/outputs/aar/*.aar
+            bidinfluence-sdk-maven-*.zip
+
+      - name: Done
+        run: echo "Publish job finished (no Sonatype credentials required)."

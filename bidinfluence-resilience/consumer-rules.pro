@@ -1,0 +1,6 @@
+-keep class com.bidinfluence.resilience.SafeAdWebViewClient { *; }
+-keep class com.bidinfluence.resilience.WebViewPool { *; }
+-keep class com.bidinfluence.resilience.QpsCircuitBreaker { *; }
+-keep class com.bidinfluence.resilience.QpsGuards { *; }
+-keep class com.bidinfluence.resilience.TopicsSignalProvider { *; }
+-keep class com.bidinfluence.resilience.MraidStateMachine { *; }

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/poc_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/poc_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Variant 3: Prebid bridge + OM SDK"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/poc_load"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/poc_load" />
+
+    <Button
+        android:id="@+id/poc_nobid"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/poc_nobid" />
+
+    <Button
+        android:id="@+id/poc_doctor"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/poc_doctor" />
+
+    <Button
+        android:id="@+id/poc_bad_ad"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/poc_bad_ad" />
+
+    <Button
+        android:id="@+id/poc_webview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/poc_webview" />
+
+    <Button
+        android:id="@+id/poc_qps"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/poc_qps" />
+
+    <FrameLayout
+        android:id="@+id/poc_banner_slot"
+        android:layout_width="match_parent"
+        android:layout_height="80dp"
+        android:layout_marginTop="12dp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1">
+
+        <TextView
+            android:id="@+id/poc_log"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+</LinearLayout>

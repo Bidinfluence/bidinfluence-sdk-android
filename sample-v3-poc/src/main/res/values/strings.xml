@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="poc_app_name">Bidinfluence V3 PoC</string>
+    <string name="poc_load">Load Prebid banner</string>
+    <string name="poc_nobid">Simulate NO_BIDS</string>
+    <string name="poc_doctor">Run SDK Doctor 2.0</string>
+    <string name="poc_bad_ad">Test Bad-Ad Guard</string>
+    <string name="poc_webview">Benchmark Cold vs Warm WebView</string>
+    <string name="poc_qps">Run QPS Guard Check</string>
+</resources>

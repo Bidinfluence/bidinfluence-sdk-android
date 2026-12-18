@@ -1,0 +1,4 @@
+-keep class com.bidinfluence.diagnostics.PrivacySignalsProvider { *; }
+-keep class com.bidinfluence.diagnostics.SdkDoctorV2 { *; }
+-keep class com.bidinfluence.diagnostics.DoctorReport { *; }
+-keep class com.bidinfluence.diagnostics.DoctorFinding { *; }
